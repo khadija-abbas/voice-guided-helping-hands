@@ -37,7 +37,7 @@ import {
   type Anim, type AskOpts, type Ctx, type HearOpts, type HearResult, type Mic, type Mode, type Request, type Say, type ScreenId, type ScreenVoice, type Session, type VoiceState,
 } from "./context";
 import { ArmHint, ConfirmBtn, ListenRow, MicLine, MicStatusLine, useScreenAsk, VoiceRow } from "./voice";
-import { Btn, Camera, Chip, Icon, Notice, StatusCard, Tip, Toggle } from "./ui";
+import { Btn, Camera, Chip, Icon, Notice, StatusCard, Tip } from "./ui";
 
 const IMG: Record<SampleItemId, string> = { spice: spiceImg, medicine: medicineImg, shirt: shirtImg, bill: billImg };
 const VOLUNTEER_SCREENS: ScreenId[] = ["WEL", "A", "VS", "VL", "V1", "V2x", "V3", "V5", "VM", "VT"];
@@ -538,10 +538,8 @@ function CallEnded() {
   const isFriend = !!vid && s.friends.includes(vid);
   const [rating, setRating] = useState(0);
   const [reported, setReported] = useState(false);
-  const [showNo, setShowNo] = useState(s.userShowNo);
   const rateAsk = useRef<(() => void) | null>(null);
   const friendAsk = useRef<(() => void) | null>(null);
-  const numberAsk = useRef<(() => void) | null>(null);
   const yesNo = [{ label: t.yesWord, value: "yes" as const }, { label: t.noWord, value: "no" as const }];
   const next = (pre: Say) => reask({ mode: "listen", pre: (x, l) => `${pre(x, l)} ${x.R_q}` });
   const rate = (n: number) => { setRating(n); next((x) => x.R_echoRate(n)); };
@@ -550,7 +548,6 @@ function CallEnded() {
     set((x) => ({ ...x, friends: yes ? (x.friends.includes(vid) ? x.friends : [...x.friends, vid]) : x.friends.filter((f) => f !== vid) }));
     next((x, l) => x.R_echoFriend(vName(vid, l), yes));
   };
-  const setNumber = (yes: boolean) => { setShowNo(yes); next((x) => x.R_echoNumber(yes)); };
   const report = () => { setReported(true); next((x) => x.R_reported); };
   const done = () => go("CD", { reset: [...HOME, "CD"], anim: "fade" });
   return (
@@ -562,16 +559,15 @@ function CallEnded() {
           const c = parseCallEnded(x);
           if (!c) return null;
           if (c.k === "rate") return () => rate(c.n);
-          if (c.k === "number") return () => setNumber(c.show);
+          if (c.k === "number") return null;
           if (c.k === "friend") return () => setFriend(c.yes);
           if (c.k === "report") return () => (reported ? next((y) => y.R_reported) : press("r-report", (y) => y.cf.report, report));
           return () => press("r-done", (y) => y.cf.doneCall, done);
         },
-        // Bare "rate", "friend" or "number" asks that row's question.
+        // Bare "rate" or "friend" asks that row's question.
         cmds: {
           rate: () => rateAsk.current?.(),
           friend: () => friendAsk.current?.(),
-          number: () => numberAsk.current?.(),
         },
       }}
       actions={<ConfirmBtn id="r-done" msg={(x) => x.cf.doneCall} onConfirm={done}>{t.done}</ConfirmBtn>}>
@@ -581,8 +577,6 @@ function CallEnded() {
         choices={[1, 2, 3, 4, 5].map((n) => ({ label: t.R_rateVal(n), value: n }))} />
       <VoiceRow label={t.R_friendLabel(name)} value={isFriend ? t.yesWord : t.noWord} question={(x, l) => x.R_qFriend(vName(vid, l))}
         parse={parseYesNo} onValue={(v) => setFriend(v === "yes")} choices={yesNo} askRef={friendAsk} />
-      <VoiceRow label={t.showNumber} value={showNo ? t.numberShownShort : t.numberHiddenShort} question={(x, l) => x.R_qNumber(vName(vid, l))}
-        parse={parseYesNo} onValue={(v) => setNumber(v === "yes")} choices={yesNo} askRef={numberAsk} />
       {reported ? (
         <div className="hz-fade-in"><Notice v="ok" icon="ck" title={t.R_reported} /></div>
       ) : (
@@ -1062,13 +1056,11 @@ function VolunteerCall() {
 }
 
 function ThankYou() {
-  const { t, go, s } = useP();
-  const [showNo, setShowNo] = useState(s.volShowNo);
+  const { t, go } = useP();
   return (
     <Frame title={t.VT_title} caption={t.VT_cap} actions={<Btn onClick={() => go("A", { reset: ["A"], anim: "back" })}>{t.startOver}</Btn>}>
       <p>{t.VT_p}</p>
       <div className="hz-card"><small>{t.VT_month}</small><div className="hz-ru">{t.VT_helped}</div></div>
-      <Toggle on={showNo} onChange={setShowNo} label={t.showNumber} onText={t.numberShown} offText={t.numberHidden} />
     </Frame>
   );
 }
@@ -1281,7 +1273,7 @@ export function Prototype() {
   const armRef = useRef<Arm | null>(null);
   const flowRef = useRef(0);
   const screenAskRef = useRef<((o?: AskOpts) => Promise<void>) | null>(null);
-  const backRef = useRef<() => void>(() => { });
+  const backRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     if (!recognitionSupported()) { voiceRef.current = "off"; setVoice("off"); }
@@ -1547,7 +1539,7 @@ function EndCallDialog({ onYes, onNo }: { onYes: () => void; onNo: () => void })
   }, [blind, begin, isCurrent, say, langRef, voiceRef, markBlocked, repeat]);
   return (
     <div className={`hz-scrim${blind ? " hz-blind" : ""}`} onClick={tap(onNo)}>
-      <div className="hz-dlg" role="alertdialog" aria-modal="true" aria-labelledby="hz-dlg-t" aria-describedby="hz-dlg-d" onClick={tap(() => { })}>
+      <div className="hz-dlg" role="alertdialog" aria-modal="true" aria-labelledby="hz-dlg-t" aria-describedby="hz-dlg-d" onClick={tap(() => {})}>
         <h2 id="hz-dlg-t">{t.M_confirm}</h2>
         <p id="hz-dlg-d" style={{ margin: 0 }}>{t.M_confirmBody}</p>
         <button type="button" className="hz-bt hz-p" onClick={tap(onYes)}>{t.M_yes}</button>
