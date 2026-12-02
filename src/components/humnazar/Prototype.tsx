@@ -37,10 +37,10 @@ import {
   type Anim, type AskOpts, type Ctx, type HearOpts, type HearResult, type Mic, type Mode, type Request, type Say, type ScreenId, type ScreenVoice, type Session, type VoiceState,
 } from "./context";
 import { ArmHint, ConfirmBtn, ListenRow, MicLine, MicStatusLine, useScreenAsk, VoiceRow } from "./voice";
-import { Btn, Camera, Icon, Notice, StatusCard, Tip, Toggle } from "./ui";
+import { Btn, Camera, Chip, Icon, Notice, StatusCard, Tip, Toggle } from "./ui";
 
 const IMG: Record<SampleItemId, string> = { spice: spiceImg, medicine: medicineImg, shirt: shirtImg, bill: billImg };
-const VOLUNTEER_SCREENS: ScreenId[] = ["WEL", "A", "VS", "V1", "V2x", "V3", "V5", "VM", "VT"];
+const VOLUNTEER_SCREENS: ScreenId[] = ["WEL", "A", "VS", "VL", "V1", "V2x", "V3", "V5", "VM", "VT"];
 const HOME: ScreenId[] = ["A", "L", "B"];
 
 const freshRequest = (): Request => ({ number: null, photo: null, widened: false, volunteerId: null });
@@ -57,6 +57,8 @@ const initialSession: Session = {
   request: freshRequest(),
   askLater: { photo: null, carried: false },
   askLaterNumber: null,
+  userShowNo: false,
+  volShowNo: false,
 };
 
 /* ---------- Frame ---------- */
@@ -536,7 +538,7 @@ function CallEnded() {
   const isFriend = !!vid && s.friends.includes(vid);
   const [rating, setRating] = useState(0);
   const [reported, setReported] = useState(false);
-  const [showNo, setShowNo] = useState(false);
+  const [showNo, setShowNo] = useState(s.userShowNo);
   const rateAsk = useRef<(() => void) | null>(null);
   const friendAsk = useRef<(() => void) | null>(null);
   const numberAsk = useRef<(() => void) | null>(null);
@@ -902,7 +904,7 @@ function SetupVerify() {
 
 function SetupGender() {
   const { t, go, press, armed } = useP();
-  const next = () => go("S5");
+  const next = () => go("SP");
   const options: Gender[] = ["woman", "man", "none"];
   return (
     <Frame title={t.S4_title} cap={(x) => stepSay(x, 4, x.S4_cap)} hideMic
@@ -925,15 +927,63 @@ function SetupGender() {
   );
 }
 
+const MASKED_PHONE = "0300 123 ••••";
+
+/** Step 5: the phone number is never kept, shown or spoken back (fixed sample mask); only hide or show is kept for this session. */
+function SetupPhone() {
+  const { t, set, go, press, reask } = useP();
+  const [phase, setPhase] = useState<"num" | "vis">("num");
+  const [show, setShow] = useState(false);
+  const finish = (v: boolean) => { set((x) => ({ ...x, userShowNo: v })); go("S5"); };
+  // While the number is being heard the status lines are masked; always switched off when leaving.
+  useEffect(() => {
+    setPrivateListening(phase === "num");
+    return () => setPrivateListening(false);
+  }, [phase]);
+  useEffect(() => {
+    if (phase === "vis") reask({ mode: "question", pre: (x) => x.P_saved });
+  }, [phase, reask]);
+
+  const voice: ScreenVoice =
+    phase === "num"
+      ? { q: (x) => x.P_q1, parse: (x) => (parseFreeAnswer(x) ? () => setPhase("vis") : null) }
+      : {
+        q: (x) => x.P_q2,
+        options: (x) => x.P_opts,
+        parse: (x) => {
+          const c = parseShowHide(x);
+          if (!c) return null;
+          const v = c === "show";
+          return () => { setShow(v); press(`ph-${c}`, (y) => y.cf.phoneVis(v), () => finish(v)); };
+        },
+      };
+  return (
+    <Frame title={t.P_title} cap={(x) => (phase === "num" ? `${x.setupStep(5, SETUP_STEPS)}.` : "")} voice={voice}
+      actions={<ConfirmBtn id="ph-next" msg={(x) => x.cf.phoneVis(show)} onConfirm={() => finish(show)} disabled={phase !== "vis"}>{t.S_continue}</ConfirmBtn>}>
+      <StepLine n={5} />
+      <p className="hz-lead">{phase === "num" ? t.P_q1 : t.P_q2}</p>
+      {phase === "vis" && (
+        <>
+          <div className="hz-card">{t.P_numLabel}: <span dir="ltr">{MASKED_PHONE}</span></div>
+          <div className="hz-fade-in"><Notice v="ok" icon="ck" title={t.P_saved} /></div>
+          <div className="hz-card">{show ? t.P_shown : t.P_hidden}</div>
+          <ConfirmBtn id="ph-hide" cls="hz-bt hz-s" msg={(x) => x.cf.phoneVis(false)} onConfirm={() => finish(false)}>{t.P_hideBtn}</ConfirmBtn>
+          <ConfirmBtn id="ph-show" cls="hz-bt hz-s" msg={(x) => x.cf.phoneVis(true)} onConfirm={() => finish(true)}>{t.showNumber}</ConfirmBtn>
+        </>
+      )}
+    </Frame>
+  );
+}
+
 function SetupDone() {
   const { t, go, set, press } = useP();
   // The language chosen in step 1 is already in the session, so Home opens in it.
   const finish = () => { set((x) => ({ ...x, signup: false })); go("B", { reset: HOME, anim: "fade" }); };
   return (
-    <Frame title={t.S5_title} cap={(x) => stepSay(x, 5, x.S5_cap)}
+    <Frame title={t.S5_title} cap={(x) => stepSay(x, 6, x.S5_cap)}
       voice={{ q: (x) => x.S5_q, cmds: { continue: () => press("s5-next", (x) => x.cf.signupDone, finish) } }}
       actions={<ConfirmBtn id="s5-next" msg={(x) => x.cf.signupDone} onConfirm={finish}>{t.S_continue}</ConfirmBtn>}>
-      <StepLine n={5} />
+      <StepLine n={6} />
       <p className="hz-lead">{t.S5_cap} {t.S5_q}</p>
     </Frame>
   );
@@ -951,6 +1001,7 @@ function WhatsApp() {
   return (
     <Frame title={t.V1_title} caption={t.V1_cap} actions={<Btn onClick={join}>{t.V1_join}</Btn>}>
       <div className="hz-mb"><small>{t.V1_from}</small>{t.V1_msg}<small>{t.V1_time}</small></div>
+      <div className="hz-card"><small>{t.V1_sms}</small></div>
     </Frame>
   );
 }
@@ -975,6 +1026,7 @@ function VolunteerRule() {
       </>}>
       <p className="hz-ru">{t.V3_rule}</p>
       {t.V3_no.map((x) => <Tip key={x} icon="x" no>{x}</Tip>)}
+      <p>{t.V3_link}</p>
     </Frame>
   );
 }
@@ -1010,8 +1062,8 @@ function VolunteerCall() {
 }
 
 function ThankYou() {
-  const { t, go } = useP();
-  const [showNo, setShowNo] = useState(false);
+  const { t, go, s } = useP();
+  const [showNo, setShowNo] = useState(s.volShowNo);
   return (
     <Frame title={t.VT_title} caption={t.VT_cap} actions={<Btn onClick={() => go("A", { reset: ["A"], anim: "back" })}>{t.startOver}</Btn>}>
       <p>{t.VT_p}</p>
@@ -1021,17 +1073,180 @@ function ThankYou() {
   );
 }
 
+const SU_LANGS = ["Urdu", "English", "Punjabi", "Sindhi", "Pashto", "Saraiki", "Balochi"];
+const SU_FREE = ["Morning", "Afternoon", "Evening", "Late night", "Weekends"];
+const SU_RULES = ["No medicine dose advice", "No PINs or OTPs", "No legal or money advice", "No guiding on stairs or roads", "Not for emergencies"];
+type SuStep = { q: string; kind: "text" | "multi" | "single" | "choice" | "rules"; opts?: string[]; reply?: string; mask?: boolean };
+const SU_STEPS: SuStep[] = [
+  { q: "What nickname should people see?", kind: "text" },
+  { q: "What phone number should we use to reach you?", kind: "text", mask: true },
+  { q: "Should your number be hidden from the people you help, or shown?", kind: "choice", opts: ["Hide my number (default)", "Show my number"] },
+  { q: "Which languages can you help in? Pick all that apply.", kind: "multi", opts: SU_LANGS },
+  { q: "When are you usually free?", kind: "multi", opts: SU_FREE },
+  { q: "How should we contact you?", kind: "single", opts: ["WhatsApp", "SMS", "App notification"] },
+  { q: "Are you 18 or older?", kind: "single", opts: ["Yes", "No"] },
+  { q: "Please send a photo of your CNIC for ID verification. It is never shown to the people you help.", kind: "single", opts: ["Send CNIC photo (sample)"], reply: "CNIC photo sent (sample)" },
+  { q: "Describe what you see. Don’t decide for them.", kind: "rules", opts: ["I accept"] },
+  { q: "Your gender (used for matching only)", kind: "single", opts: ["Woman", "Man", "Prefer not to say"] },
+  { q: "Who would you like to help?", kind: "single", opts: ["Anyone", "Women only", "Men only"] },
+  { q: "Send me requests?", kind: "single", opts: ["Yes, send me requests"] },
+];
+const SU_AGE = 6;
+const SU_VIS = 2;
+/** Last 4 digits hidden: "0300 1234567 (sample)" -> "0300 123 ••••". */
+const maskPhone = (v: string) => {
+  const d = v.replace(/\D/g, "");
+  if (d.length <= 4) return "••••";
+  const h = d.slice(0, -4);
+  return [h.slice(0, 4), h.slice(4), "••••"].filter(Boolean).join(" ");
+};
+const SU_LAST = SU_STEPS.length - 1;
+const toggleIn = (set: (fn: (x: string[]) => string[]) => void, v: string) =>
+  set((x) => (x.includes(v) ? x.filter((i) => i !== v) : [...x, v]));
+const rowStyle = { display: "flex", flexWrap: "wrap", gap: 8 } as const;
+
 function VolunteerSignup() {
-  const { t, back } = useP();
+  const { t, go, set } = useP();
+  const [step, setStep] = useState(0);
+  const [replies, setReplies] = useState<string[]>([]);
+  const [vals, setVals] = useState<Record<number, string>>({ 0: "Sana (sample)", 1: "0300 1234567 (sample)" });
+  const [pick, setPick] = useState<string[]>([]);
+  const endRef = useRef<HTMLDivElement>(null);
+  const goRef = useRef(go);
+  goRef.current = go;
+  const sorry = replies[SU_AGE] === "No";
+  useEffect(() => { endRef.current?.scrollIntoView?.({ block: "end" }); }, [step, sorry]);
+  useEffect(() => {
+    if (!sorry) return;
+    const id = window.setTimeout(() => goRef.current("WEL", { reset: ["WEL"], anim: "back" }), 2500);
+    return () => window.clearTimeout(id);
+  }, [sorry]);
+
+  const answer = (text: string) => {
+    if (step === SU_LAST) { go("VL"); return; }
+    if (step === SU_VIS) set((x) => ({ ...x, volShowNo: text.startsWith("Show") }));
+    setReplies((r) => [...r, text]);
+    setPick([]);
+    setStep((n) => n + 1);
+  };
+  const cur = SU_STEPS[step];
+  const val = vals[step] ?? "";
+  const sendText = () => {
+    const v = val.trim();
+    // The typed phone number is cleared once sent: only the masked bubble remains.
+    if (cur?.mask) setVals((x) => ({ ...x, [step]: "" }));
+    answer(cur?.mask ? maskPhone(v) : v);
+  };
+  const showControls = !sorry && !!cur && replies.length === step;
+  const mine = { alignSelf: "flex-end", background: "var(--hz-at)", borderEndStartRadius: 16, borderEndEndRadius: 4 } as const;
+  const bot = (i: number) => {
+    const q = SU_STEPS[i];
+    if (!q) return null;
+    if (q.kind !== "rules") return <div key={`q${i}`} className="hz-mb" style={{ alignSelf: "flex-start" }}>{q.q}</div>;
+    return (
+      <div key={`q${i}`} className="hz-card" style={{ alignSelf: "flex-start", maxWidth: "92%" }}>
+        <div className="hz-ru">{q.q}</div>
+        {SU_RULES.map((x) => <Tip key={x} icon="x" no>{x}</Tip>)}
+        <small>If these rules change, we will ask you to accept again.</small>
+      </div>
+    );
+  };
+
   return (
-    <Frame title={t.VS_title} caption={t.VS_cap} actions={<Btn onClick={back}>{t.back}</Btn>}>
-      <Notice v="i" icon="in" title={t.VS_cap} />
+    <Frame title={t.VS_title} caption={t.VS_cap}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        {SU_STEPS.slice(0, step + 1).map((_, i) => (
+          <div key={i} style={{ display: "contents" }}>
+            {bot(i)}
+            {i < replies.length && <div className="hz-mb" style={mine}>{replies[i]}</div>}
+          </div>
+        ))}
+        {sorry && <div className="hz-mb" style={{ alignSelf: "flex-start" }}>Sorry, volunteers must be 18 or older.</div>}
+        {showControls && cur.kind === "text" && (
+          <>
+            <input type={cur.mask ? "tel" : "text"} aria-label={cur.q} value={val} onChange={(e) => setVals((x) => ({ ...x, [step]: e.target.value }))}
+              style={{ boxSizing: "border-box", width: "100%", minHeight: 56, padding: "8px 16px", border: "2px solid var(--hz-n500)", borderRadius: 12, font: "18px/24px var(--font-sans)" }} />
+            <Btn disabled={!val.trim()} onClick={sendText}>Send</Btn>
+          </>
+        )}
+        {showControls && cur.kind === "choice" && (
+          <>
+            <div role="radiogroup" aria-label={cur.q} style={rowStyle}>
+              {cur.opts?.map((o) => <Chip key={o} on={(pick[0] ?? cur.opts?.[0]) === o} onClick={() => setPick([o])}>{o}</Chip>)}
+            </div>
+            <Btn onClick={() => answer(pick[0] ?? cur.opts?.[0] ?? "")}>Send</Btn>
+          </>
+        )}
+        {showControls && cur.kind === "multi" && (
+          <>
+            <div role="group" aria-label={cur.q} style={rowStyle}>
+              {cur.opts?.map((o) => <Chip key={o} on={pick.includes(o)} onClick={() => toggleIn(setPick, o)}>{o}</Chip>)}
+            </div>
+            <Btn disabled={pick.length === 0} onClick={() => answer(pick.join(", "))}>Send</Btn>
+          </>
+        )}
+        {showControls && (cur.kind === "single" || cur.kind === "rules") &&
+          cur.opts?.map((o) => <Btn key={o} onClick={() => answer(cur.reply ?? o)}>{o}</Btn>)}
+        <div ref={endRef} />
+      </div>
+    </Frame>
+  );
+}
+
+const SU_SLOTS = ["Weekday mornings", "Weekday evenings", "Late nights", "Weekends"];
+const SU_MONTH = ["1–2", "3–5", "6–10"];
+const SU_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const SU_STATUS = ["Free", "Busy", "Stop"];
+
+function VolunteerLimits() {
+  const { go } = useP();
+  const [slots, setSlots] = useState<string[]>([]);
+  const [month, setMonth] = useState("3–5");
+  const [quiet, setQuiet] = useState<string[]>([]);
+  const [calls, setCalls] = useState(2);
+  const [status, setStatus] = useState("Free");
+  return (
+    <Frame title="You can change these anytime" caption="Your limits"
+      actions={<Btn onClick={() => go("V1")}>Save and see a sample request</Btn>}>
+      <div>
+        <div className="hz-lbl">Weekly slots</div>
+        <div role="group" aria-label="Weekly slots" style={rowStyle}>
+          {SU_SLOTS.map((o) => <Chip key={o} on={slots.includes(o)} onClick={() => toggleIn(setSlots, o)}>{o}</Chip>)}
+        </div>
+      </div>
+      <div>
+        <div className="hz-lbl">Requests per month</div>
+        <div role="radiogroup" aria-label="Requests per month" style={rowStyle}>
+          {SU_MONTH.map((o) => <Chip key={o} on={month === o} onClick={() => setMonth(o)}>{o}</Chip>)}
+        </div>
+      </div>
+      <div>
+        <div className="hz-lbl">Quiet days</div>
+        <div role="group" aria-label="Quiet days" style={rowStyle}>
+          {SU_DAYS.map((o) => <Chip key={o} on={quiet.includes(o)} onClick={() => toggleIn(setQuiet, o)}>{o}</Chip>)}
+        </div>
+      </div>
+      <div>
+        <div className="hz-lbl">Calls from the same friend per week</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+          <button type="button" className="hz-bt hz-s" style={{ width: 56 }} aria-label="Fewer calls" disabled={calls <= 1} onClick={() => setCalls((n) => n - 1)}>−</button>
+          <span className="hz-ru" aria-live="polite">{calls}</span>
+          <button type="button" className="hz-bt hz-s" style={{ width: 56 }} aria-label="More calls" disabled={calls >= 7} onClick={() => setCalls((n) => n + 1)}>+</button>
+        </div>
+      </div>
+      <div>
+        <div className="hz-lbl">Status</div>
+        <div role="radiogroup" aria-label="Status" style={rowStyle}>
+          {SU_STATUS.map((o) => <Chip key={o} on={status === o} onClick={() => setStatus(o)}>{o}</Chip>)}
+        </div>
+        <p>You can also reply Busy, Free or Stop in WhatsApp.</p>
+      </div>
     </Frame>
   );
 }
 
 const SCREENS: Record<ScreenId, () => ReactNode> = {
-  WEL: Welcome, VS: VolunteerSignup, S2: SetupTerms, S3: SetupVerify, S4: SetupGender, S5: SetupDone,
+  WEL: Welcome, VS: VolunteerSignup, VL: VolunteerLimits, S2: SetupTerms, S3: SetupVerify, S4: SetupGender, SP: SetupPhone, S5: SetupDone,
   A: StartScreen, L: ChooseLanguage, B: Home, D: ChooseHelpType, QP: QuickLookPhoto, F: HumanNeeded, Q: QuickLookAnswer,
   G: ChooseHelper, T: BeforeCall, H: Waiting, M: LiveCall, R: CallEnded, CD: RequestComplete,
   W: NoVolunteer, WA: WidenToAnyone, Y: AskLater, YC: AskLaterSent, YR: VoiceReply,
@@ -1066,7 +1281,7 @@ export function Prototype() {
   const armRef = useRef<Arm | null>(null);
   const flowRef = useRef(0);
   const screenAskRef = useRef<((o?: AskOpts) => Promise<void>) | null>(null);
-  const backRef = useRef<() => void>(() => {});
+  const backRef = useRef<() => void>(() => { });
 
   useEffect(() => {
     if (!recognitionSupported()) { voiceRef.current = "off"; setVoice("off"); }
@@ -1332,7 +1547,7 @@ function EndCallDialog({ onYes, onNo }: { onYes: () => void; onNo: () => void })
   }, [blind, begin, isCurrent, say, langRef, voiceRef, markBlocked, repeat]);
   return (
     <div className={`hz-scrim${blind ? " hz-blind" : ""}`} onClick={tap(onNo)}>
-      <div className="hz-dlg" role="alertdialog" aria-modal="true" aria-labelledby="hz-dlg-t" aria-describedby="hz-dlg-d" onClick={tap(() => {})}>
+      <div className="hz-dlg" role="alertdialog" aria-modal="true" aria-labelledby="hz-dlg-t" aria-describedby="hz-dlg-d" onClick={tap(() => { })}>
         <h2 id="hz-dlg-t">{t.M_confirm}</h2>
         <p id="hz-dlg-d" style={{ margin: 0 }}>{t.M_confirmBody}</p>
         <button type="button" className="hz-bt hz-p" onClick={tap(onYes)}>{t.M_yes}</button>
